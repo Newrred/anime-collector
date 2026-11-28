@@ -204,7 +204,7 @@ test("Archive turns an unavailable private preview into a recoverable visual sta
   await page.getByRole("button", { name: "카드 저장" }).click();
 
   await openArchiveAfterPhotoSave(page, 'ko');
-  await expect(page.getByRole("status", { name: "사진을 불러오지 못했어요" })).toBeVisible();
+  await expect(page.getByRole("status", { name: "계정에 저장된 사진이 없어요", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Missing scene", exact: true })).toBeVisible();
 });
 
@@ -450,7 +450,7 @@ test("missing local image exposes recovery and delete actions", async ({ page })
   await openArchiveAfterPhotoSave(page, 'ko');
   await page.getByRole("link", { name: "Missing Image Card" }).click();
 
-  await expect(page.getByText("이미지를 불러올 수 없어요.")).toBeVisible();
+  await expect(page.locator(".memory-detail__visual").getByRole("status", { name: "계정에 저장된 사진이 없어요", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "이미지 복구" })).toBeVisible();
   await expect(page.getByRole("button", { name: "카드 삭제" })).toBeVisible();
 });
