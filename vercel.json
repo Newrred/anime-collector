@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "git": { "deploymentEnabled": { "codex/storage-alert-delivery-20261129": false } },
   "framework": "astro",
   "regions": ["sin1"],
   "installCommand": "npm ci",
