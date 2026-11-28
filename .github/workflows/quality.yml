@@ -33,7 +33,7 @@ jobs:
       - run: node tools/identity/prepare-first-signup-fixtures.mjs
       - run: PG_BIN=/usr/lib/postgresql/16/bin bash tools/identity/run-first-signup-release-local.sh
   verify:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
