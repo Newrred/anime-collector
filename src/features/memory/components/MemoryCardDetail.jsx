@@ -108,6 +108,7 @@ function MemoryCardDetailContent({ base }) {
   const detailCopy = copy.detail;
   const returnHref = memoryReturnHref(globalThis.location?.search, base);
   const [state, updateState] = useReducer(mergeState, INITIAL_STATE);
+  const [privateCopyMissing, setPrivateCopyMissing] = useState(false);
   const { runtime, bundle, previewDataUrl, remotePreviewDataUrl, catalogCover, note, classification, draftTag, status, message, deleteDialogOpen } = state;
   const cardId = bundle?.card.id;
   const authUserId = auth.user?.id;
@@ -351,11 +352,13 @@ function MemoryCardDetailContent({ base }) {
               fallbackTitle: bundle.title.displayTitle,
               footer: copy.systemDesign.footer,
             }}
-            missingLabel={bundle.asset.imageType === "CATALOG_COVER"
-              ? detailCopy.coverUnavailable
-              : !bundle.asset.designSpec && !bundle.asset.localRef
-                ? detailCopy.unavailableOnDevice
-                : detailCopy.missingImage}
+            missingLabel={privateCopyMissing
+              ? (locale === "ko" ? "계정에 저장된 사진이 없어요" : "Photo not saved to account")
+              : bundle.asset.imageType === "CATALOG_COVER"
+                ? detailCopy.coverUnavailable
+                : !bundle.asset.designSpec && !bundle.asset.localRef
+                  ? detailCopy.unavailableOnDevice
+                  : detailCopy.missingImage}
           />
         </div>
         <div className="memory-detail__body">
@@ -417,7 +420,8 @@ function MemoryCardDetailContent({ base }) {
             updateState({ imageToolsOpen: !state.imageToolsOpen });
           }}>{locale === "ko" ? "이미지 변경·관리" : "Change and manage image"}</summary>
             <MemoryPrivateImageSync key={`${bundle.asset.id}:${bundle.asset.sync?.remoteVersion}:${state.photoSyncRevision}`} runtime={runtime} bundle={bundle} locale={locale}
-              hasLocalPreview={Boolean(previewDataUrl)} disabled={!['ready', 'private-sync'].includes(status)} onPreview={onPrivatePreview} onBusyChange={onPrivateBusy} />
+              hasLocalPreview={Boolean(previewDataUrl)} disabled={!['ready', 'private-sync'].includes(status)} onPreview={onPrivatePreview} onBusyChange={onPrivateBusy}
+              onMissingCopyChange={setPrivateCopyMissing} />
             {auth.loading ? null : !auth.user ? <div className="memory-detail__replacement"><p>{locale === "ko" ? "로그인한 뒤 이 기기의 카드를 계정으로 가져오면 사진을 추가할 수 있어요." : "After signing in, import this device's card to your account before adding a photo."}</p><button type="button" className="btn btn--subtle" disabled={!auth.configured} onClick={() => auth.signIn(`${base}data/`)}>{locale === "ko" ? "로그인하고 카드 가져오기" : "Sign in and import card"}</button></div>
               : auth.user && !privateImageUiEnabled() ? <p className="memory-detail__replacement-note">{locale === "ko" ? "지금은 사진 계정 저장을 사용할 수 없어요." : "Account photo storage is unavailable right now."}</p>
                 : <MemoryImageReplacement runtime={runtime} imageMissing={!bundle.asset.designSpec && !previewDataUrl && !remotePreviewDataUrl && !catalogCover?.publicUrl}

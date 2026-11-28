@@ -29,7 +29,7 @@ function queuedRead(read, signal) {
 export default function PrivateMemoryCardPreview({ runtime, bundle, locale = "en", children, ...props }) {
   const { user } = useAuthSession();
   const element = useRef(null), [remote, setRemote] = useState(null);
-  const [failedKey, setFailedKey] = useState(null);
+  const [failure, setFailure] = useState(null);
   const owner = bundle?.card.ownerId, asset = bundle?.asset;
   const eligible = privateImageUiEnabled() && props.visual?.kind === 'MISSING' && isPrivateUserImage(asset)
     && owner === `account:${user?.id}` && asset.sync?.syncState === 'SYNCED' && asset.sync.remoteVersion > 0;
@@ -47,7 +47,9 @@ export default function PrivateMemoryCardPreview({ runtime, bundle, locale = "en
       }, abort.signal).then(blob => {
         if (!active || abort.signal.aborted || !blob) return;
         objectUrl = URL.createObjectURL(blob); setRemote({ key, url: objectUrl });
-      }).catch(() => { if (active) setFailedKey(key); })
+      }).catch(error => {
+        if (active) setFailure({ key, copyUnavailable: error?.code === 'PRIVATE_IMAGE_COPY_UNAVAILABLE' });
+      })
         .finally(() => clearTimeout(timer));
     };
     const observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
@@ -57,10 +59,15 @@ export default function PrivateMemoryCardPreview({ runtime, bundle, locale = "en
     return () => { active = false; observer?.disconnect(); abort.abort(); clearTimeout(timer); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [eligible, key, runtime]);
   const visual = eligible && remote?.key === key ? { kind: 'IMAGE', src: remote.url, alt: props.title } : props.visual;
-  const missingLabel = eligible && remote?.key !== key
-    ? failedKey === key ? (locale === 'ko' ? '사진을 불러오지 못했어요' : 'Could not load photo')
-      : (locale === 'ko' ? '사진 불러오는 중…' : 'Loading photo…')
-    : props.missingLabel;
+  let missingLabel = props.missingLabel;
+  if (eligible && remote?.key !== key) {
+    missingLabel = locale === 'ko' ? '사진 불러오는 중…' : 'Loading photo…';
+    if (failure?.key === key) {
+      missingLabel = failure.copyUnavailable
+        ? (locale === 'ko' ? '계정에 저장된 사진이 없어요' : 'Photo not saved to account')
+        : (locale === 'ko' ? '사진을 불러오지 못했어요' : 'Could not load photo');
+    }
+  }
   if (children) return children({ visual, missingLabel, elementRef: element });
   return <MemoryCardPreview {...props} visual={visual} missingLabel={missingLabel} elementRef={element} />;
 }

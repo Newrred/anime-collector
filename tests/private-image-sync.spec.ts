@@ -66,6 +66,7 @@ test(`actual Web picker/optimizer/journal preserve original through ${failure} r
   expect(source.length).toBeGreaterThan(1_000_000);
   const posts: { bytes: Buffer, operation: string }[] = []; let representation = null, remote: Buffer, thumb: Buffer;
   const reads: string[] = [];
+  let hideCopy = false, policyFailures = 0;
   await page.route('**/api/private-image**', async route => {
     const req = route.request();
     expect(req.headers().authorization).toBe('Bearer mock-access-token');
@@ -79,7 +80,13 @@ test(`actual Web picker/optimizer/journal preserve original through ${failure} r
       representation = { state: 'READY', sourceVersion: 1, mainBytes: remote.length, mainHash: hash(remote), thumbnailBytes: thumb.length, thumbnailHash: hash(thumb) };
       return route.fulfill({ json: representation });
     }
-    if (req.url().includes('policy=1')) return route.fulfill({ json: { revision: 'BROWSER_TEST_ONLY', quotaBytes: 50_000_000, usedBytes: representation ? remote.length : 0, mainMaxBytes: 1_000_000, transportBodyMaxBytes: 1_500_000, representation } });
+    if (req.url().includes('policy=1')) {
+      if (policyFailures > 0) {
+        policyFailures--;
+        return route.fulfill({ status: 503, json: { error: 'PRIVATE_IMAGE_SERVICE_FAILED' } });
+      }
+      return route.fulfill({ json: { revision: 'BROWSER_TEST_ONLY', quotaBytes: 50_000_000, usedBytes: representation ? remote.length : 0, mainMaxBytes: 1_000_000, transportBodyMaxBytes: 1_500_000, representation: hideCopy ? null : representation } });
+    }
     reads.push(req.url());
     return route.fulfill({ contentType: 'image/webp', body: req.url().includes('variant=thumb') ? thumb : remote });
   });
@@ -124,6 +131,30 @@ test(`actual Web picker/optimizer/journal preserve original through ${failure} r
     const db = await new Promise<IDBDatabase>(resolve => { const r = indexedDB.open('moemoa-web-media-v1'); r.onsuccess = () => resolve(r.result); });
     await new Promise<void>(resolve => { const tx = db.transaction('assets', 'readwrite'); tx.objectStore('assets').clear(); tx.oncomplete = () => resolve(); }); db.close();
   });
+  if (failure === 'ambiguous') {
+    const detailPath = page.url();
+    const downloads = reads.length;
+    hideCopy = true;
+    await page.goto('/archive/');
+    await expect(page.getByText('Photo not saved to account', { exact: true })).toBeVisible();
+    await page.goto(detailPath);
+    await openPhotoTools(page);
+    await expect(panel.getByRole('status')).toHaveText('Photo not saved to account');
+    await expect(page.locator('.memory-detail__visual')).toHaveText(/Photo not saved to account/);
+    await expect(panel.getByRole('button', { name: 'Reload photo' })).toBeEnabled();
+    await expect(panel.getByRole('button', { name: 'Save photo to account' })).toHaveCount(0);
+    await expect(panel.getByText(/choose it under Recover image below/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Recover image', exact: true })).toBeEnabled();
+    await panel.getByRole('button', { name: 'Reload photo' }).click();
+    await expect(panel.getByRole('button', { name: 'Reload photo' })).toBeEnabled();
+    await expect(panel.getByRole('status')).toHaveText('Photo not saved to account');
+    await expect(panel.getByRole('alert')).toHaveCount(0);
+    expect(reads.length).toBe(downloads);
+    hideCopy = false;
+    policyFailures = 1;
+    await panel.getByRole('button', { name: 'Reload photo' }).click();
+    await expect(page.locator('.memory-detail img[src^="blob:"]')).toBeVisible();
+  }
   await page.reload();
   await expect(page.locator('.memory-detail img[src^="blob:"]')).toBeVisible();
   expect(posts.length).toBe(2);

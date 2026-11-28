@@ -18,13 +18,17 @@ export function createPrivateImageTransfer({ ownerId, assetId, sourceVersion, ge
     if (!asset || asset.ownerId !== ownerId || asset.id !== assetId || asset.sync?.remoteVersion !== sourceVersion || asset.sync?.syncState !== 'SYNCED') fail('PRIVATE_IMAGE_SOURCE_CHANGED');
     return { session, asset };
   }
-  async function request(target, init, signal) {
+  async function request(target, init, signal, retryOnce = false) {
     const started = performance.now();
     const { session } = await context(signal);
     const fetchStarted = performance.now();
     let response;
     try { response = await fetchImpl(target, { ...init, signal, cache: 'no-store', headers: { ...init?.headers, Authorization: `Bearer ${session.access_token}` } }); }
-    catch { fail(signal?.aborted ? 'REQUEST_ABORTED' : 'PRIVATE_IMAGE_REQUEST_FAILED'); }
+    catch {
+      if (signal?.aborted) fail('REQUEST_ABORTED');
+      if (retryOnce) return request(target, init, signal);
+      fail('PRIVATE_IMAGE_REQUEST_FAILED');
+    }
     const received = performance.now();
     await context(signal);
     const server = {};
@@ -33,7 +37,9 @@ export function createPrivateImageTransfer({ ownerId, assetId, sourceVersion, ge
       localMs: Math.round(fetchStarted - started + performance.now() - received), networkMs: Math.round(received - fetchStarted), server });
     if (!response.ok) {
       const result = await response.json().catch(() => null);
-      fail(safeErrors.has(result?.error) ? result.error : 'PRIVATE_IMAGE_REQUEST_FAILED');
+      if (safeErrors.has(result?.error)) fail(result.error);
+      if (retryOnce && [502, 503, 504].includes(response.status)) return request(target, init, signal);
+      fail('PRIVATE_IMAGE_REQUEST_FAILED');
     }
     return response;
   }
@@ -42,18 +48,19 @@ export function createPrivateImageTransfer({ ownerId, assetId, sourceVersion, ge
       !Number.isSafeInteger(value.mainBytes) || value.mainBytes < 1 || value.mainBytes > 1_000_000) fail('PRIVATE_IMAGE_REQUEST_FAILED');
     return value;
   }
-  async function policy(signal) {
-    const result = await (await request(`${url}&policy=1`, {}, signal)).json();
+  async function policy(signal, retryOnce = false) {
+    const response = await request(`${url}&policy=1`, {}, signal, retryOnce);
+    const result = await response.json().catch(() => null);
     await context(signal);
     if (!result || typeof result.revision !== 'string' || !result.revision || result.revision.length > 120 ||
       !Number.isSafeInteger(result.mainMaxBytes) || result.mainMaxBytes < 1 || result.mainMaxBytes > 1_000_000 ||
       !Number.isSafeInteger(result.transportBodyMaxBytes) || result.transportBodyMaxBytes < 1 || result.transportBodyMaxBytes > 1_500_000 ||
       !Number.isSafeInteger(result.quotaBytes) || result.quotaBytes < 0 || !Number.isSafeInteger(result.usedBytes) || result.usedBytes < 0) fail('PRIVATE_IMAGE_REQUEST_FAILED');
-    if (result.representation) manifest(result.representation);
+    if (result.representation !== null) manifest(result.representation);
     return result;
   }
   async function readRepresentation(current, signal, variant) {
-    if (!current.representation) fail('NOT_FOUND');
+    if (!current.representation) fail('PRIVATE_IMAGE_COPY_UNAVAILABLE');
     const expected = manifest(current.representation);
     const expectedBytes = variant === 'thumb' ? expected.thumbnailBytes : expected.mainBytes;
     const expectedHash = variant === 'thumb' ? expected.thumbnailHash : expected.mainHash;
@@ -115,13 +122,13 @@ export function createPrivateImageTransfer({ ownerId, assetId, sourceVersion, ge
     async read(signal, variant = 'main') {
       if (!['main', 'thumb'].includes(variant)) fail('PRIVATE_IMAGE_REQUEST_FAILED');
       const started = performance.now();
-      const blob = await readRepresentation(await policy(signal), signal, variant);
+      const blob = await readRepresentation(await policy(signal, true), signal, variant);
       onTiming({ phase: 'photo-ready', ms: Math.round(performance.now() - started) });
       return blob;
     },
     async readWithPolicy(signal, { includeBlob = true } = {}) {
       const started = performance.now();
-      const current = await policy(signal);
+      const current = await policy(signal, true);
       const blob = includeBlob && current.representation ? await readRepresentation(current, signal, 'main') : null;
       onTiming({ phase: 'photo-ready', ms: Math.round(performance.now() - started) });
       return { policy: current, blob };

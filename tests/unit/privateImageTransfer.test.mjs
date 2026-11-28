@@ -95,6 +95,66 @@ test('private read validates actual bytes against ready manifest and rejects cor
   await assert.rejects(f.controller().read(), { code: 'PRIVATE_IMAGE_REQUEST_FAILED' });
 });
 
+test('photo read retries a transient policy lookup only once before fetching bytes', async () => {
+  const f = await fixture();
+  f.state.ready = true;
+  const fetch = f.options.fetchImpl;
+  let policies = 0, images = 0;
+  f.options.fetchImpl = async (url, init) => {
+    if (url.includes('policy=1')) {
+      if (++policies === 1) return Response.json({ error: 'PRIVATE_IMAGE_SERVICE_FAILED' }, { status: 503 });
+    } else images++;
+    return fetch(url, init);
+  };
+  const { blob } = await f.controller().readWithPolicy();
+  assert.equal(await blobHash(blob), f.ready.mainHash);
+  assert.equal(policies, 2);
+  assert.equal(images, 1);
+  assert.equal(f.state.posts.length, 0);
+
+  let failures = 0;
+  f.options.fetchImpl = async url => {
+    assert.match(url, /policy=1/);
+    failures++;
+    return new Response(null, { status: 504 });
+  };
+  await assert.rejects(f.controller().read(), { code: 'PRIVATE_IMAGE_REQUEST_FAILED' });
+  assert.equal(failures, 2);
+});
+
+test('photo read distinguishes a missing account copy from a denied or failed lookup', async () => {
+  const f = await fixture();
+  const fetch = f.options.fetchImpl;
+  let requests = 0;
+  f.options.fetchImpl = (url, init) => {
+    requests++;
+    assert.match(url, /policy=1/);
+    return fetch(url, init);
+  };
+  await assert.rejects(f.controller().read(undefined, 'thumb'), { code: 'PRIVATE_IMAGE_COPY_UNAVAILABLE' });
+  assert.equal(requests, 1);
+  f.options.fetchImpl = async () => {
+    requests++;
+    return Response.json({ error: 'PRIVATE_IMAGE_POLICY_STALE' }, { status: 409 });
+  };
+  await assert.rejects(f.controller().read(), { code: 'PRIVATE_IMAGE_POLICY_STALE' });
+  assert.equal(requests, 2);
+  f.options.fetchImpl = async () => {
+    requests++;
+    return Response.json({ error: 'NOT_FOUND' }, { status: 404 });
+  };
+  await assert.rejects(f.controller().read(), { code: 'NOT_FOUND' });
+  assert.equal(requests, 3);
+  f.options.fetchImpl = async () => {
+    requests++;
+    return Response.json({ error: 'PRIVATE_IMAGE_DISABLED' }, { status: 503 });
+  };
+  await assert.rejects(f.controller().read(), { code: 'PRIVATE_IMAGE_DISABLED' });
+  assert.equal(requests, 4);
+  f.options.fetchImpl = async () => new Response('export default handler', { headers: { 'Content-Type': 'text/javascript' } });
+  await assert.rejects(f.controller().read(), { code: 'PRIVATE_IMAGE_REQUEST_FAILED' });
+});
+
 test('optimizer bounds attempts and size, closes decoded image, and preserves original', async () => {
   const f = await fixture(), attempts = []; let closed = 0;
   const canvas = { getContext: () => ({ fillRect() {}, drawImage() {} }), toBlob: (done, mime, quality) => { attempts.push(quality); done(new Blob(['too large'], { type: mime })); } };
